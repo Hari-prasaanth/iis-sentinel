@@ -1,0 +1,4 @@
+# Core: CVE-2026-142748 (NemesIIS) detection uses only the Python standard library.
+#
+# CVE-2026-145705 (IIS2BLEED) detection speaks HTTP/2 and needs a framing library.
+h2>=4.1.0,<5

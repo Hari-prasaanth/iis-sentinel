@@ -1,0 +1,4 @@
+# Normalize line endings: LF in the repo, so the tool runs cleanly on Linux.
+* text=auto eol=lf
+*.png binary
+*.ico binary

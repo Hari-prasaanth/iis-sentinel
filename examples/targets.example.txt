@@ -1,0 +1,16 @@
+# IIS-Sentinel targets file — one target per line. Blank lines and # comments ignored.
+# Use with:  python -m iis_sentinel -T examples/targets.example.txt
+
+# Whole subnets
+10.0.0.0/24
+10.0.5.0/24
+
+# A range within a subnet
+10.0.9.10-50
+
+# Explicit range
+10.0.12.100-10.0.12.160
+
+# Individual hosts / names
+10.0.1.25
+iis-web-01.corp.local
