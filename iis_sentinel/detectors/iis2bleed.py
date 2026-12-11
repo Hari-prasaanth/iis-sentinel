@@ -199,6 +199,7 @@ def _scan_markers(data: bytes) -> Dict[str, bool]:
 class IIS2BleedDetector(Detector):
     cve = "CVE-2026-145705"
     name = "IIS2BLEED"
+    severity = "HIGH"   # pre-auth memory disclosure
     DEFAULT_TARGETS: List[Tuple[str, int]] = [("https", 443)]
 
     def targets(self, opts: Dict[str, Any]) -> List[Tuple[str, int]]:

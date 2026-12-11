@@ -30,7 +30,7 @@ IIS-Sentinel is built for one job: **sweep the IP ranges you are authorized to t
 Requires **Python 3.9+**.
 
 ```bash
-git clone https://github.com/OWNER/iis-sentinel.git
+git clone https://github.com/Hari-prasaanth/iis-sentinel.git
 cd iis-sentinel
 python -m pip install -r requirements.txt     # installs 'h2' (needed for IIS2BLEED)
 ```
@@ -66,6 +66,8 @@ python -m iis_sentinel 10.0.0.0/24 --cve iis2bleed --exploit --leak-sample 64
 ```
 
 Exit codes: **0** = ran, nothing vulnerable · **1** = at least one vulnerable host · **2** = usage/precondition error. (Handy for CI / cron gating.)
+
+📄 **See [`docs/SAMPLE-OUTPUT.md`](docs/SAMPLE-OUTPUT.md)** for full colour-coded sample output — NemesIIS only, IIS2BLEED only, and both combined across two subnets, plus `--list`/JSON examples. Force colour in captured reports with `--color always`.
 
 ---
 

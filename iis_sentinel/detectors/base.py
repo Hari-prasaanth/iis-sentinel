@@ -21,6 +21,7 @@ class Finding:
     port: int
     scheme: str
     status: str = NOT_VULNERABLE
+    severity: str = ""
     proof: str = ""
     detail: Dict[str, Any] = field(default_factory=dict)
     error: Optional[str] = None
@@ -46,6 +47,7 @@ class Detector:
 
     cve: str = ""
     name: str = ""
+    severity: str = ""
 
     def targets(self, opts: Dict[str, Any]) -> List[Tuple[str, int]]:  # noqa: D401
         raise NotImplementedError
@@ -56,16 +58,16 @@ class Detector:
     # Convenience constructors for subclasses.
     def _vuln(self, host, scheme, port, proof, **detail) -> Finding:
         return Finding(self.cve, self.name, host, scheme=scheme, port=port,
-                       status=VULNERABLE, proof=proof, detail=detail)
+                       severity=self.severity, status=VULNERABLE, proof=proof, detail=detail)
 
     def _safe(self, host, scheme, port, proof="", **detail) -> Finding:
         return Finding(self.cve, self.name, host, scheme=scheme, port=port,
-                       status=NOT_VULNERABLE, proof=proof, detail=detail)
+                       severity=self.severity, status=NOT_VULNERABLE, proof=proof, detail=detail)
 
     def _error(self, host, scheme, port, err, **detail) -> Finding:
         return Finding(self.cve, self.name, host, scheme=scheme, port=port,
-                       status=ERROR, error=str(err), detail=detail)
+                       severity=self.severity, status=ERROR, error=str(err), detail=detail)
 
     def _skip(self, host, scheme, port, reason, **detail) -> Finding:
         return Finding(self.cve, self.name, host, scheme=scheme, port=port,
-                       status=SKIPPED, proof=reason, detail=detail)
+                       severity=self.severity, status=SKIPPED, proof=reason, detail=detail)

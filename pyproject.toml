@@ -20,7 +20,7 @@ classifiers = [
 dependencies = ["h2>=4.1.0,<5"]
 
 [project.urls]
-Homepage = "https://github.com/OWNER/iis-sentinel"
+Homepage = "https://github.com/Hari-prasaanth/iis-sentinel"
 
 [project.scripts]
 iis-sentinel = "iis_sentinel.cli:main"

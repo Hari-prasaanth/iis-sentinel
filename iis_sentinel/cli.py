@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Set, Tuple
@@ -183,7 +184,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="output file format (inferred from extension if omitted)")
     out.add_argument("--show-all", action="store_true",
                      help="also show not-vulnerable/skipped rows in the table")
-    out.add_argument("--no-color", action="store_true", help="disable coloured output")
+    out.add_argument("--color", choices=["auto", "always", "never"], default="auto",
+                     help="colour output: auto (when a TTY), always (force, good for "
+                          "captured report output), or never")
+    out.add_argument("--no-color", action="store_true", help="alias for --color never")
     out.add_argument("-v", "--verbose", action="store_true", help="verbose logging")
 
     p.add_argument("--max-hosts", type=int, default=65536,
@@ -208,10 +212,18 @@ def _gather_target_specs(args) -> List[str]:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    color = sys.stdout.isatty() and not args.no_color
+    mode = "never" if args.no_color else args.color
+    color = (mode == "always") or (mode == "auto" and sys.stdout.isatty())
+    if color and os.name == "nt":
+        try:  # enable ANSI VT processing on legacy Windows consoles
+            import ctypes
+            h = ctypes.windll.kernel32.GetStdHandle(-11)
+            ctypes.windll.kernel32.SetConsoleMode(h, 7)
+        except Exception:
+            pass
 
-    sys.stderr.write(BANNER + "\n")
-    sys.stderr.write(LEGAL + "\n")
+    sys.stderr.write(report.colorize_banner(BANNER, color) + "\n")
+    sys.stderr.write(report.paint(LEGAL, "yellow", enable=color) + "\n")
 
     if args.cmd is not None:
         sys.stderr.write(
@@ -275,7 +287,7 @@ def main(argv=None) -> int:
     else:
         report.print_table(findings, sys.stdout, color=color, show_all=args.show_all)
         if args.exploit or args.verbose:
-            _print_evidence(findings)
+            _print_evidence(findings, color)
 
     if args.output:
         fmt = args.format
@@ -287,15 +299,15 @@ def main(argv=None) -> int:
     return 1 if any(f.vulnerable for f in findings) else 0
 
 
-def _print_evidence(findings: List[Finding]) -> None:
+def _print_evidence(findings: List[Finding], color: bool = True) -> None:
     vuln = [f for f in findings if f.vulnerable]
     if not vuln:
         return
-    sys.stderr.write("\n=== evidence ===\n")
+    sys.stderr.write(report.paint("\n  === evidence ===\n", "white", "bold", enable=color))
     for f in vuln:
-        sys.stderr.write(f"[{f.cve}] {f.endpoint}\n")
+        sys.stderr.write(report.paint(f"  [{f.cve}] {f.endpoint}\n", "red", "bold", enable=color))
         for k, v in f.detail.items():
-            sys.stderr.write(f"    {k}: {v}\n")
+            sys.stderr.write("      " + report.paint(str(k), "cyan", enable=color) + f": {v}\n")
 
 
 if __name__ == "__main__":

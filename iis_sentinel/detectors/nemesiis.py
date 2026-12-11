@@ -115,7 +115,14 @@ WINSXS_PAGES: Tuple[Tuple[str, str], ...] = (
 )
 
 _MARKER_RE = re.compile(rb"NEMESIIS-RCE:([^\s<>&\"']{1,63})")
+_BUILD_RE = re.compile(r"_4\.0\.([\d.]+)_")
 DEFAULT_UA = "iis-sentinel/1.0 (+authorized-scan)"
+
+
+def _build_of(winsxs_dir: str):
+    """Best-effort ASP.NET build hint parsed from the WinSxS directory name."""
+    m = _BUILD_RE.search(winsxs_dir)
+    return ("4.0." + m.group(1)) if m else None
 
 
 def path_universal(winsxs_dir: str, nonce: str, page: str = "default.aspx") -> str:
@@ -131,6 +138,7 @@ def path_universal(winsxs_dir: str, nonce: str, page: str = "default.aspx") -> s
 class NemesIISDetector(Detector):
     cve = "CVE-2026-142748"
     name = "NemesIIS"
+    severity = "CRITICAL"   # unauthenticated RCE
     DEFAULT_TARGETS: List[Tuple[str, int]] = [("https", 443), ("http", 80)]
 
     def targets(self, opts: Dict[str, Any]) -> List[Tuple[str, int]]:
@@ -187,6 +195,7 @@ class NemesIISDetector(Detector):
                     host, scheme, port,
                     f"RCE confirmed (injected code ran); host machine name = {machine}",
                     machine_name=machine, winsxs=winsxs_dir, page=page,
+                    aspnet_build=_build_of(winsxs_dir),
                     status=last_status, channel="body",
                 )
             header_re = rb"(?im)^x-nemesiis:[ \t]*" + nonce.encode("ascii") + rb"[ \t]*\r?$"
@@ -194,7 +203,8 @@ class NemesIISDetector(Detector):
                 return self._vuln(
                     host, scheme, port,
                     "RCE confirmed via X-NemesIIS header echo (body rewritten by proxy)",
-                    winsxs=winsxs_dir, page=page, status=last_status, channel="header",
+                    winsxs=winsxs_dir, page=page, aspnet_build=_build_of(winsxs_dir),
+                    status=last_status, channel="header",
                 )
 
             consecutive_400 = consecutive_400 + 1 if last_status == 400 else 0
