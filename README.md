@@ -58,14 +58,23 @@ python -m iis_sentinel 10.0.0.0/24 --list
 # Non-destructive proof + evidence detail, JSON report for the engagement
 python -m iis_sentinel 10.0.0.0/24 --exploit -o findings.json
 
-# Only NemesIIS, HTTPS only, skip cert validation (lab / self-signed)
-python -m iis_sentinel 10.0.0.0/24 --cve nemesiis --scheme https --insecure
+# Non-standard web ports (service-detected as http/https automatically)
+python -m iis_sentinel 10.0.0.0/24 --cve nemesiis -p 80,443,8080,8443
+
+# Full-port coverage: feed an nmap scan, let IIS-Sentinel test the web ports
+nmap -p- --open -oX scan.xml 10.0.0.0/24
+python -m iis_sentinel --nmap scan.xml --cve nemesiis -o findings.json
 
 # Only IIS2BLEED, and capture 64 bytes of leaked memory as evidence (opt-in)
 python -m iis_sentinel 10.0.0.0/24 --cve iis2bleed --exploit --leak-sample 64
 ```
 
 Exit codes: **0** = ran, nothing vulnerable · **1** = at least one vulnerable host · **2** = usage/precondition error. (Handy for CI / cron gating.)
+
+> **TLS note:** certificate verification is **off by default** — internal IIS hosts
+> usually have self-signed certs, and verifying would skip them. Pass `--verify-tls`
+> to require valid certs. Ports are **service-detected** (http vs https) rather than
+> assumed, so IIS on any port is classified correctly.
 
 📄 **See [`docs/SAMPLE-OUTPUT.md`](docs/SAMPLE-OUTPUT.md)** for full colour-coded sample output — NemesIIS only, IIS2BLEED only, and both combined across two subnets, plus `--list`/JSON examples. Force colour in captured reports with `--color always`.
 
@@ -110,6 +119,7 @@ host.corp.local          hostname
 positional targets           IPs / hostnames / CIDRs / ranges
 -t, --targets                comma-separated targets
 -T, --targets-file           file, one target per line (# comments ok)
+    --nmap XML               ingest open ports from an nmap XML report (nmap -oX)
     --cve {nemesiis,iis2bleed,all}   which CVE(s) to test (default: all)
 
 mode
@@ -118,13 +128,15 @@ mode
     --cmd COMMAND            OS command execution (disabled in this edition)
 
 network
-    --scheme {http,https,both}   schemes for NemesIIS (default: both)
--p, --ports                  override ports, e.g. 80,443,8443
+    --scheme {http,https,both}   restrict to http/https services (default: both)
+-p, --ports                  ports to probe: list/ranges/presets, e.g.
+                             80,443,8443 or 8000-8100 or 'web' or 'all' (default: 80,443)
     --timeout                per-request timeout (default: 15s)
-    --connect-timeout        TCP preflight timeout (default: 3s)
+    --connect-timeout        service-detect / connect timeout (default: 3s)
 -c, --concurrency            concurrent workers (default: 50)
-    --insecure               skip TLS verification
-    --no-port-check          probe every endpoint without preflight
+    --verify-tls             verify TLS certs (default: OFF; internal hosts are
+                             usually self-signed and would otherwise be skipped)
+    --no-port-check          skip service detection (assume scheme by port)
 
 CVE-2026-142748 (NemesIIS)
     --winsxs DIR             test only one WinSxS directory

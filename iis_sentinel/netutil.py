@@ -101,6 +101,105 @@ def is_chunked(head: bytes) -> bool:
     return b"transfer-encoding: chunked" in head.lower()
 
 
+# Common web ports for the "web" preset and the broadened default sweep.
+DEFAULT_WEB_PORTS = (80, 443, 8080, 8443, 8000, 8008, 8081, 8888, 9080, 9443, 7001, 5985, 5986)
+
+# Ports that are usually plaintext HTTP — probe HTTP first on these to avoid a
+# wasted TLS handshake (which can stall to the timeout against a plain server).
+_PLAINTEXT_HINT = {80, 8080, 8000, 8008, 8081, 8888, 8880, 9080, 5985}
+
+
+def parse_ports(spec):
+    """Parse a --ports spec into a sorted unique list. Accepts comma lists,
+    ranges ('8000-8100'), and the presets 'web' and 'all'. None -> None."""
+    if spec is None:
+        return None
+    spec = str(spec).strip().lower()
+    if spec == "web":
+        return list(DEFAULT_WEB_PORTS)
+    if spec == "all":
+        return list(range(1, 65536))
+    out = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            out.extend(range(int(a), int(b) + 1))
+        else:
+            out.append(int(part))
+    return sorted(set(out))
+
+
+def _probe_tls(host, port, timeout):
+    """Return ('https', connected) if the port completes a TLS handshake.
+    Certificate validity is ignored — this only fingerprints the protocol."""
+    try:
+        raw = socket.create_connection((host, port), timeout=timeout)
+    except OSError:
+        return None, False
+    try:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        try:
+            ctx.set_alpn_protocols(["h2", "http/1.1"])
+        except NotImplementedError:
+            pass
+        raw.settimeout(timeout)
+        ctx.wrap_socket(raw, server_hostname=host).close()
+        return "https", True
+    except ssl.SSLError:
+        return None, True       # connected, but not TLS
+    except OSError:
+        return None, True
+    finally:
+        try:
+            raw.close()
+        except OSError:
+            pass
+
+
+def _probe_http(host, port, timeout):
+    """Return ('http', connected) if the port answers with an HTTP response."""
+    try:
+        s = socket.create_connection((host, port), timeout=timeout)
+    except OSError:
+        return None, False
+    try:
+        s.settimeout(timeout)
+        req = ("GET / HTTP/1.0\r\nHost: " + host + "\r\n"
+               "User-Agent: iis-sentinel\r\nConnection: close\r\n\r\n")
+        s.sendall(req.encode("ascii", "ignore"))
+        data = s.recv(128)
+        return ("http", True) if b"HTTP/" in data else (None, True)
+    except OSError:
+        return None, True
+    finally:
+        try:
+            s.close()
+        except OSError:
+            pass
+
+
+def detect_web(host: str, port: int, timeout: float = 3.0):
+    """nmap-style service detection: return 'https', 'http', or None for a port.
+
+    Probes the likely protocol first (by port hint). If the port is not open
+    (connect refused/timed out) it returns None after a single attempt, so
+    closed ports cost no more than the old TCP preflight."""
+    order = ("http", "tls") if port in _PLAINTEXT_HINT else ("tls", "http")
+    probe = {"tls": _probe_tls, "http": _probe_http}
+    res, connected = probe[order[0]](host, port, timeout)
+    if res:
+        return res
+    if not connected:
+        return None               # port closed/filtered — don't try the other proto
+    res2, _ = probe[order[1]](host, port, timeout)
+    return res2
+
+
 def alpn_supports_h2(host: str, port: int, timeout: float, insecure: bool = False) -> bool:
     """Return True if the TLS endpoint negotiates HTTP/2 via ALPN."""
     ctx = _tls_context(insecure)

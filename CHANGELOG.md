@@ -2,6 +2,19 @@
 
 All notable changes to IIS-Sentinel are documented here.
 
+## [1.3.0] — 2026-12-13
+
+- **HTTP/HTTPS service detection (nmap-style).** Every probed port is tested for
+  whether it actually speaks TLS or plaintext HTTP and scanned with the correct
+  scheme — so IIS on non-standard ports (8080, 8443, ...) is no longer missed by
+  a wrong scheme assumption.
+- **`--nmap scan.xml`.** Ingest open ports from an nmap XML report (`nmap -oX`)
+  for full-port coverage without IIS-Sentinel crawling 65k ports itself.
+- **TLS verification is now OFF by default.** Internal hosts commonly use
+  self-signed certs, which previously errored out and were silently skipped.
+  Re-enable strict verification with `--verify-tls`.
+- **`-p/--ports` accepts ranges and presets** — e.g. `8000-8100`, `web`, `all`.
+
 ## [1.2.0] — 2026-12-13
 
 - **Vulnerable-only summary block** printed at the end of every run: a clean,

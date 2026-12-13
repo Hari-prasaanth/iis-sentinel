@@ -7,9 +7,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Set, Tuple
 
-from iis_sentinel import __version__, netutil, report
+from iis_sentinel import __version__, ingest, netutil, report
 from iis_sentinel.detectors import DETECTORS
-from iis_sentinel.detectors.base import Finding, SKIPPED
+from iis_sentinel.detectors.base import Finding
 from iis_sentinel.targets import TargetError, parse_targets, read_targets_file
 
 BANNER = r"""
@@ -28,84 +28,76 @@ LEGAL = (
 )
 
 
-def resolve_targets(det_name: str, opts: Dict[str, Any]) -> List[Tuple[str, int]]:
-    """Compute the (scheme, port) pairs to try for a detector, honoring
-    --scheme and --ports overrides."""
-    scheme = opts.get("scheme", "both")
-    ports = opts.get("ports")
-
-    if det_name == "iis2bleed":
-        if scheme == "http":           # IIS2BLEED is HTTP/2-over-TLS only
-            return []
-        if ports:
-            return [("https", p) for p in ports]
-        return [("https", 443)]
-
-    # nemesiis (HTTP or HTTPS)
-    if ports:
-        pairs = []
-        for p in ports:
-            if scheme == "http":
-                pairs.append(("http", p))
-            elif scheme == "https":
-                pairs.append(("https", p))
-            else:
-                pairs.append(("http", p) if p == 80 else ("https", p))
-        return pairs
-    base = [("https", 443), ("http", 80)]
-    if scheme == "http":
-        return [("http", 80)]
-    if scheme == "https":
-        return [("https", 443)]
-    return base
+def default_ports(det_names: List[str]) -> List[int]:
+    """Ports to probe when the user gives no --ports."""
+    if det_names == ["iis2bleed"]:
+        return [443]
+    return [80, 443]
 
 
-def _preflight(endpoints: Set[Tuple[str, int]], opts: Dict[str, Any]) -> Set[Tuple[str, int]]:
-    """Concurrently TCP-probe endpoints; return the set that is open."""
+def build_endpoints(hosts: List[str], det_names: List[str],
+                    opts: Dict[str, Any]) -> Set[Tuple[str, int]]:
+    ports = opts.get("ports") or default_ports(det_names)
+    endpoints: Set[Tuple[str, int]] = set()
+    for host in hosts:
+        for port in ports:
+            endpoints.add((host, port))
+    for hp in opts.get("nmap_endpoints") or ():
+        endpoints.add(hp)
+    return endpoints
+
+
+def _preflight_services(endpoints: Set[Tuple[str, int]],
+                        opts: Dict[str, Any]) -> Dict[Tuple[str, int], str]:
+    """Concurrently detect which endpoints speak HTTP or HTTPS (nmap-style),
+    returning {(host, port): scheme}."""
     timeout = float(opts.get("connect_timeout", 3.0))
     conc = int(opts.get("concurrency", 50))
-    open_set: Set[Tuple[str, int]] = set()
+    services: Dict[Tuple[str, int], str] = {}
     total = len(endpoints)
-    prog = report.Progress("preflight (TCP)", total, enable=not opts.get("no_progress"))
+    prog = report.Progress("preflight (service detect)", total,
+                           enable=not opts.get("no_progress"))
     done = 0
     with ThreadPoolExecutor(max_workers=conc) as ex:
-        futs = {ex.submit(netutil.tcp_open, h, p, timeout): (h, p)
+        futs = {ex.submit(netutil.detect_web, h, p, timeout): (h, p)
                 for (h, p) in endpoints}
         for fut in as_completed(futs):
             done += 1
             hp = futs[fut]
             try:
-                if fut.result():
-                    open_set.add(hp)
+                scheme = fut.result()
             except Exception:
-                pass
-            prog.update(done, f"{len(open_set)} open")
-    prog.finish(f"preflight: {len(open_set)} open of {total} endpoints "
+                scheme = None
+            if scheme:
+                services[hp] = scheme
+            prog.update(done, f"{len(services)} web")
+    prog.finish(f"preflight: {len(services)} web service(s) of {total} endpoints "
                 f"in {report.fmt_dur(prog.elapsed())}")
-    return open_set
+    return services
 
 
 def run_scan(hosts: List[str], det_names: List[str], opts: Dict[str, Any]) -> List[Finding]:
     detectors = {name: DETECTORS[name]() for name in det_names}
-
-    tasks: List[Tuple[str, str, str, int]] = []   # (det_name, host, scheme, port)
-    for host in hosts:
-        for name in det_names:
-            for scheme, port in resolve_targets(name, opts):
-                tasks.append((name, host, scheme, port))
-
+    scheme_filter = opts.get("scheme", "both")
+    endpoints = build_endpoints(hosts, det_names, opts)
     findings: List[Finding] = []
-    if not opts.get("no_port_check", False):
-        unique = {(h, p) for (_, h, _, p) in tasks}
-        open_set = _preflight(unique, opts)
-        kept = []
-        for name, host, scheme, port in tasks:
-            if (host, port) in open_set:
-                kept.append((name, host, scheme, port))
-            elif opts.get("show_all"):
-                det = detectors[name]
-                findings.append(det._skip(host, scheme, port, "port closed"))
-        tasks = kept
+
+    if opts.get("no_port_check", False):
+        # No detection: assume scheme by port number.
+        services = {(h, p): ("http" if p in netutil._PLAINTEXT_HINT else "https")
+                    for (h, p) in endpoints}
+    else:
+        services = _preflight_services(endpoints, opts)
+
+    # Build tasks from detected services, honoring --scheme and detector support.
+    tasks: List[Tuple[str, str, str, int]] = []
+    for (host, port), scheme in services.items():
+        if scheme_filter != "both" and scheme_filter != scheme:
+            continue
+        for name in det_names:
+            if name == "iis2bleed" and scheme != "https":
+                continue   # IIS2BLEED is HTTP/2-over-TLS only
+            tasks.append((name, host, scheme, port))
 
     conc = int(opts.get("concurrency", 50))
     prog = report.Progress(f"scanning ({', '.join(det_names)})", len(tasks),
@@ -148,6 +140,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="comma-separated targets (same syntax as positional)")
     p.add_argument("-T", "--targets-file", default=None,
                    help="file with one target per line (# comments allowed)")
+    p.add_argument("--nmap", default=None, metavar="XML",
+                   help="ingest open ports from an nmap XML report (nmap -oX); "
+                        "each open port is then HTTP/HTTPS service-detected")
     p.add_argument("--cve", choices=["nemesiis", "iis2bleed", "all"], default="all",
                    help="which CVE(s) to test (default: all)")
 
@@ -164,19 +159,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     net = p.add_argument_group("network")
     net.add_argument("--scheme", choices=["http", "https", "both"], default="both",
-                     help="scheme(s) to try for NemesIIS (default: both)")
+                     help="restrict to http or https services (default: both)")
     net.add_argument("-p", "--ports", default=None,
-                     help="comma-separated ports to override defaults (e.g. 80,443,8443)")
+                     help="ports to probe: list/ranges/presets, e.g. 80,443,8443 or "
+                          "8000-8100 or 'web' or 'all' (default: 80,443)")
     net.add_argument("--timeout", type=float, default=15.0,
                      help="per-request socket timeout in seconds (default: 15)")
     net.add_argument("--connect-timeout", type=float, default=3.0,
-                     help="TCP port-check timeout in seconds (default: 3)")
+                     help="service-detect / connect timeout in seconds (default: 3)")
     net.add_argument("-c", "--concurrency", type=int, default=50,
                      help="concurrent workers (default: 50)")
+    net.add_argument("--verify-tls", action="store_true",
+                     help="verify TLS certificates (default: OFF — internal hosts "
+                          "commonly use self-signed certs, which would otherwise be skipped)")
     net.add_argument("--insecure", action="store_true",
-                     help="skip TLS certificate verification")
+                     help="(deprecated; TLS verification is already off by default)")
     net.add_argument("--no-port-check", action="store_true",
-                     help="skip the TCP preflight (probe every endpoint directly)")
+                     help="skip service detection (assume scheme by port number)")
 
     nem = p.add_argument_group("CVE-2026-142748 (NemesIIS)")
     nem.add_argument("--winsxs", default=None,
@@ -256,47 +255,64 @@ def main(argv=None) -> int:
         )
         return 2
 
+    det_names = ["nemesiis", "iis2bleed"] if args.cve == "all" else [args.cve]
+
+    # Gather targets from positional/-t/-T and/or an nmap XML report.
     specs = _gather_target_specs(args)
-    if not specs:
+    nmap_pairs: Set[Tuple[str, int]] = set()
+    if args.nmap:
+        try:
+            nmap_pairs = ingest.parse_nmap_xml(args.nmap)
+        except Exception as exc:
+            sys.stderr.write(f"[x] could not parse nmap XML {args.nmap!r}: {exc}\n")
+            return 2
+    if not specs and not nmap_pairs:
         sys.stderr.write("[x] no targets given. See --help.\n")
         return 2
 
-    try:
-        hosts = parse_targets(specs, max_hosts=args.max_hosts)
-    except TargetError as exc:
-        sys.stderr.write(f"[x] {exc}\n")
-        return 2
+    hosts: List[str] = []
+    if specs:
+        try:
+            hosts = parse_targets(specs, max_hosts=args.max_hosts)
+        except TargetError as exc:
+            sys.stderr.write(f"[x] {exc}\n")
+            return 2
+    if nmap_pairs:
+        nmap_hosts, _ = ingest.hosts_and_endpoints(nmap_pairs)
+        for h in nmap_hosts:
+            if h not in hosts:
+                hosts.append(h)
     if not hosts:
         sys.stderr.write("[x] no hosts after expansion.\n")
         return 2
 
-    det_names = ["nemesiis", "iis2bleed"] if args.cve == "all" else [args.cve]
-
-    ports = None
-    if args.ports:
-        try:
-            ports = [int(x) for x in args.ports.split(",") if x.strip()]
-        except ValueError:
-            sys.stderr.write("[x] --ports must be a comma-separated list of integers.\n")
-            return 2
+    try:
+        ports = netutil.parse_ports(args.ports)
+    except ValueError:
+        sys.stderr.write("[x] --ports must be ports, ranges, or 'web'/'all' "
+                         "(e.g. 80,443,8000-8100).\n")
+        return 2
 
     opts: Dict[str, Any] = {
         "scheme": args.scheme, "ports": ports, "timeout": args.timeout,
         "connect_timeout": args.connect_timeout, "concurrency": args.concurrency,
-        "insecure": args.insecure, "no_port_check": args.no_port_check,
+        "insecure": not args.verify_tls, "no_port_check": args.no_port_check,
         "winsxs": args.winsxs, "page": args.page, "max_candidates": args.max_candidates,
         "vehicle": args.vehicle, "shortname": args.shortname,
         "leak_sample": args.leak_sample, "show_all": args.show_all,
         "verbose": args.verbose, "no_progress": args.no_progress,
+        "nmap_endpoints": nmap_pairs,
     }
 
-    sys.stderr.write(f"[*] targets: {len(hosts)} host(s); CVEs: {', '.join(det_names)}\n")
+    sys.stderr.write(f"[*] targets: {len(hosts)} host(s); CVEs: {', '.join(det_names)}"
+                     + (f"; {len(nmap_pairs)} nmap port(s)" if nmap_pairs else "") + "\n")
 
     if args.dry_run:
         for h in hosts:
             sys.stdout.write(h + "\n")
-        planned = sum(len(resolve_targets(n, opts)) for n in det_names) * len(hosts)
-        sys.stderr.write(f"[*] dry-run: {planned} endpoint check(s) planned; no traffic sent.\n")
+        endpoints = build_endpoints(hosts, det_names, opts)
+        sys.stderr.write(f"[*] dry-run: {len(endpoints)} endpoint(s) to probe; "
+                         "no traffic sent.\n")
         return 0
 
     findings = run_scan(hosts, det_names, opts)
