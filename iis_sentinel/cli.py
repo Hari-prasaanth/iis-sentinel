@@ -308,6 +308,7 @@ def main(argv=None) -> int:
         report.print_table(findings, sys.stdout, color=color, show_all=args.show_all)
         if args.exploit or args.verbose:
             _print_evidence(findings, color)
+        report.print_vuln_summary(findings, sys.stdout, color=color)
 
     if args.output:
         fmt = args.format

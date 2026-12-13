@@ -2,6 +2,16 @@
 
 All notable changes to IIS-Sentinel are documented here.
 
+## [1.2.0] — 2026-12-13
+
+- **Vulnerable-only summary block** printed at the end of every run: a clean,
+  screenshot-ready list of just the vulnerable hosts with severity, machine
+  name / ASP.NET build, and proof — so PoC capture on a large scan is trivial.
+- **Results table now defaults to vulnerable-only.** Errors (e.g. self-signed
+  TLS on internal hosts) and not-vulnerable rows are hidden unless `--show-all`,
+  so findings are no longer buried under thousands of noise lines. The summary
+  line still reports the error count.
+
 ## [1.1.0] — 2026-12-13
 
 - **Live progress indicator** for the preflight and scan phases: a single

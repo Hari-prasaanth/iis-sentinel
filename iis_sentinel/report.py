@@ -57,7 +57,9 @@ def _status_label(f: Finding):
 
 def print_table(findings: List[Finding], out: TextIO, color: bool = True,
                 show_all: bool = False) -> None:
-    rows = [f for f in findings if show_all or f.status in (VULNERABLE, ERROR)]
+    # Default view is vulnerable-only, so a flood of cert errors / closed hosts
+    # never buries the findings. Use --show-all to see errors and not-vuln rows.
+    rows = [f for f in findings if show_all or f.status == VULNERABLE]
 
     out.write(paint("\n  IIS-Sentinel scan results\n", "white", "bold", enable=color))
     if not rows:
@@ -107,6 +109,39 @@ def _summary(findings: List[Finding], out: TextIO, color: bool) -> None:
 
 def vulnerable_endpoints(findings: List[Finding]) -> List[str]:
     return [f.endpoint for f in findings if f.status == VULNERABLE]
+
+
+def print_vuln_summary(findings: List[Finding], out: TextIO, color: bool = True) -> None:
+    """A clean, screenshot-ready block listing ONLY the vulnerable hosts with
+    their proof/output — printed last so it sits at the bottom of the run."""
+    vuln = [f for f in findings if f.status == VULNERABLE]
+    if not vuln:
+        return
+    bar = "  " + "=" * 74
+    out.write("\n" + paint(bar, "red", enable=color) + "\n")
+    out.write(paint(f"   VULNERABLE HOSTS  -  {len(vuln)} finding(s)", "red", "bold",
+                    enable=color) + "\n")
+    out.write(paint(bar, "red", enable=color) + "\n")
+    for i, f in enumerate(vuln, 1):
+        d = f.detail or {}
+        sev = f.severity or ""
+        tag = paint(f"[{sev}]", *_SEV_STYLES.get(sev, ("dim",)), enable=color)
+        out.write(f"  {i:>3}. {tag} {f.cve}  "
+                  + paint(f.endpoint, "white", "bold", enable=color) + "\n")
+        if d.get("machine_name"):
+            build = f"   (ASP.NET {d['aspnet_build']})" if d.get("aspnet_build") else ""
+            out.write(f"       host   : {d['machine_name']}{build}\n")
+        if d.get("signature"):
+            out.write(f"       leak   : {d['signature']}  "
+                      f"({d.get('overread_bytes', '?')} bytes via {d.get('vehicle', '?')})\n")
+        if d.get("command"):
+            out.write(f"       command: {d['command']}  (via {d.get('shell', 'cmd')})\n")
+            if d.get("output"):
+                for line in str(d["output"]).splitlines():
+                    out.write(paint(f"         | {line}", "bright_red", enable=color) + "\n")
+        if not (d.get("machine_name") or d.get("signature") or d.get("command")):
+            out.write(f"       {f.proof}\n")
+    out.write(paint(bar, "red", enable=color) + "\n")
 
 
 def write_json(path: str, findings: List[Finding]) -> None:
