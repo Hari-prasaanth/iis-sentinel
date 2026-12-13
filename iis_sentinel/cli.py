@@ -65,16 +65,23 @@ def _preflight(endpoints: Set[Tuple[str, int]], opts: Dict[str, Any]) -> Set[Tup
     timeout = float(opts.get("connect_timeout", 3.0))
     conc = int(opts.get("concurrency", 50))
     open_set: Set[Tuple[str, int]] = set()
+    total = len(endpoints)
+    prog = report.Progress("preflight (TCP)", total, enable=not opts.get("no_progress"))
+    done = 0
     with ThreadPoolExecutor(max_workers=conc) as ex:
         futs = {ex.submit(netutil.tcp_open, h, p, timeout): (h, p)
                 for (h, p) in endpoints}
         for fut in as_completed(futs):
+            done += 1
             hp = futs[fut]
             try:
                 if fut.result():
                     open_set.add(hp)
             except Exception:
                 pass
+            prog.update(done, f"{len(open_set)} open")
+    prog.finish(f"preflight: {len(open_set)} open of {total} endpoints "
+                f"in {report.fmt_dur(prog.elapsed())}")
     return open_set
 
 
@@ -101,6 +108,10 @@ def run_scan(hosts: List[str], det_names: List[str], opts: Dict[str, Any]) -> Li
         tasks = kept
 
     conc = int(opts.get("concurrency", 50))
+    prog = report.Progress(f"scanning ({', '.join(det_names)})", len(tasks),
+                           enable=not opts.get("no_progress"))
+    done = 0
+    vuln = 0
     with ThreadPoolExecutor(max_workers=conc) as ex:
         futs = {}
         for name, host, scheme, port in tasks:
@@ -109,9 +120,16 @@ def run_scan(hosts: List[str], det_names: List[str], opts: Dict[str, Any]) -> Li
         for fut in as_completed(futs):
             name, host, scheme, port = futs[fut]
             try:
-                findings.append(fut.result())
+                finding = fut.result()
             except Exception as exc:  # defensive: never let one host kill the run
-                findings.append(detectors[name]._error(host, scheme, port, exc))
+                finding = detectors[name]._error(host, scheme, port, exc)
+            findings.append(finding)
+            done += 1
+            if finding.vulnerable:
+                vuln += 1
+            prog.update(done, f"{vuln} vulnerable")
+    prog.finish(f"scan: {len(tasks)} endpoints checked, {vuln} vulnerable "
+                f"in {report.fmt_dur(prog.elapsed())}")
     return findings
 
 
@@ -188,6 +206,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="colour output: auto (when a TTY), always (force, good for "
                           "captured report output), or never")
     out.add_argument("--no-color", action="store_true", help="alias for --color never")
+    out.add_argument("--no-progress", action="store_true",
+                     help="disable the live progress indicator (preflight/scan)")
     out.add_argument("-v", "--verbose", action="store_true", help="verbose logging")
 
     p.add_argument("--max-hosts", type=int, default=65536,
@@ -267,7 +287,7 @@ def main(argv=None) -> int:
         "winsxs": args.winsxs, "page": args.page, "max_candidates": args.max_candidates,
         "vehicle": args.vehicle, "shortname": args.shortname,
         "leak_sample": args.leak_sample, "show_all": args.show_all,
-        "verbose": args.verbose,
+        "verbose": args.verbose, "no_progress": args.no_progress,
     }
 
     sys.stderr.write(f"[*] targets: {len(hosts)} host(s); CVEs: {', '.join(det_names)}\n")

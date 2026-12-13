@@ -2,6 +2,15 @@
 
 All notable changes to IIS-Sentinel are documented here.
 
+## [1.1.0] — 2026-12-13
+
+- **Live progress indicator** for the preflight and scan phases: a single
+  updating line on stderr with counts, percent, open-host tally, and a rolling
+  ETA — so large (e.g. /18) scans are no longer a silent black box.
+- Shown automatically on a TTY; hidden when output is piped/redirected. Disable
+  with `--no-progress`.
+- Each phase prints a persistent summary line when it finishes.
+
 ## [1.0.0] — 2026-12-11
 
 Initial release.

@@ -140,7 +140,9 @@ output
 -o, --output FILE            write JSON/CSV results
     --format {json,csv}      file format (else inferred from extension)
     --show-all               include not-vulnerable/skipped rows
-    --no-color               disable colour
+    --color {auto,always,never}  colour output (always = force for reports)
+    --no-color               alias for --color never
+    --no-progress            disable the live progress indicator
 -v, --verbose                verbose logging
     --dry-run                expand targets and exit (no traffic)
 -y, --yes                    acknowledge the authorized-use notice

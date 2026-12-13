@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import csv
 import json
+import sys
+import time
 from typing import List, TextIO
 
 from iis_sentinel.detectors.base import ERROR, Finding, SKIPPED, VULNERABLE
@@ -119,3 +121,66 @@ def write_csv(path: str, findings: List[Finding]) -> None:
         writer.writeheader()
         for f in findings:
             writer.writerow(f.to_dict())
+
+
+def fmt_dur(seconds: float) -> str:
+    """Human-readable duration: '5s', '1m05s', '1h02m'."""
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds}s"
+    m, s = divmod(seconds, 60)
+    if m < 60:
+        return f"{m}m{s:02d}s"
+    h, m = divmod(m, 60)
+    return f"{h}h{m:02d}m"
+
+
+class Progress:
+    """A throttled, single-line progress indicator written to stderr.
+
+    Active only when the stream is a TTY and `enable` is set, so piped or
+    redirected runs stay clean. Uses carriage-return + space padding (no ANSI
+    required), and shows a rolling ETA based on completion rate.
+    """
+
+    def __init__(self, label: str, total: int, enable: bool = True,
+                 stream=None, min_interval: float = 0.25):
+        self.label = label
+        self.total = total
+        self.stream = stream or sys.stderr
+        self.enable = bool(enable) and self.stream.isatty()
+        self.min_interval = min_interval
+        self.start = time.monotonic()
+        self._last = 0.0
+        self._len = 0
+
+    def elapsed(self) -> float:
+        return time.monotonic() - self.start
+
+    def update(self, n: int, extra: str = "") -> None:
+        if not self.enable:
+            return
+        now = time.monotonic()
+        if n < self.total and (now - self._last) < self.min_interval:
+            return
+        self._last = now
+        pct = (100.0 * n / self.total) if self.total else 0.0
+        eta = ""
+        el = now - self.start
+        if 0 < n < self.total and el > 1.0:
+            eta = "  ~" + fmt_dur(el / n * (self.total - n)) + " left"
+        tail = ("  " + extra) if extra else ""
+        line = f"  [*] {self.label}: {n}/{self.total} ({pct:.0f}%){tail}{eta}"
+        pad = max(0, self._len - len(line))
+        self.stream.write("\r" + line + " " * pad)
+        self.stream.flush()
+        self._len = len(line)
+
+    def finish(self, summary: str) -> None:
+        if not self.enable:
+            return
+        line = "  [*] " + summary
+        pad = max(0, self._len - len(line))
+        self.stream.write("\r" + line + " " * pad + "\n")
+        self.stream.flush()
+        self._len = 0
